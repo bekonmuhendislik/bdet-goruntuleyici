@@ -58,8 +58,15 @@
   #cBaslik { flex:1; min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; }
   #cBaslik small { display:block; font-weight:400; color:var(--soluk); font-size:12px; }
   .sekmeler { display:flex; gap:6px; margin-bottom:8px; }
-  .sekmeler button { flex:1; } .sekmeler button.secik { border-color:var(--vurgu); color:var(--vurgu); }
+  .sekmeler button { flex:1; padding:8px 4px; font-size:13px; } .sekmeler button.secik { border-color:var(--vurgu); color:var(--vurgu); }
   .grup { padding:10px 6px 4px; color:var(--soluk); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  #listeOzet { color:var(--soluk); font-size:12px; padding:6px 2px 0; }
+  #cAlt { position:fixed; left:0; right:0; bottom:0; display:flex; gap:6px; align-items:center; z-index:8;
+          padding:6px 8px calc(6px + env(safe-area-inset-bottom)); background:linear-gradient(#12151a00, #12151aee); pointer-events:none; }
+  #cAlt > * { pointer-events:auto; } #cOlcu { flex:1; min-width:0; font-size:13px; color:var(--yazi); pointer-events:none; }
+  #cAlt button.secik { border-color:var(--vurgu); color:var(--vurgu); }
+  #sonlar { width:min(420px, 100%); text-align:left; } #sonlar .grup { text-align:center; }
+  #sonlar .satir { align-items:center; } #sonlar .satir button { min-height:32px; padding:4px 10px; }
   #ipucu { position:fixed; left:0; right:0; bottom:calc(10px + env(safe-area-inset-bottom)); text-align:center; color:var(--soluk);
            font-size:12px; pointer-events:none; }
 </style>
@@ -93,9 +100,11 @@
   </div>
 </div>
 <div id="liste">
-  <div class="sekmeler" id="sekmeler" style="display:none"><button id="sekCatim" class="secik">Çatımlar</button><button id="sekCizim">Çizimler</button></div>
+  <div class="sekmeler" id="sekmeler"><button data-k="catim" class="secik">Çatım</button><button data-k="parca">Parça</button><button data-k="civata">Cıvata</button><button data-k="cizim">Çizim</button></div>
   <div class="sira" style="margin-bottom:8px; flex-wrap:nowrap"><input id="ara" placeholder="Çatım ara (marka ya da ad)" autocomplete="off"><button id="bListeKapat" style="flex:0">✕</button></div>
   <div id="satirlar"></div>
+  <div id="listeOzet"></div>
+  <div class="sira" style="margin-top:8px"><button id="bCsv">Listeyi paylaş</button><button id="bBaska">Başka dosya</button></div>
 </div>
 <div id="cizim">
   <canvas id="cTuval"></canvas>
@@ -104,14 +113,20 @@
     <div id="cBaslik">Çizim<small id="cOzet"></small></div>
     <button id="cOnceki" title="Önceki çizim">‹</button>
     <button id="cSonraki" title="Sonraki çizim">›</button>
+  </div>
+  <div id="cAlt">
+    <div id="cOlcu"></div>
+    <button id="cOlc">Ölç</button>
+    <button id="cPdf">PDF</button>
     <button id="cSigdir">Sığdır</button>
   </div>
 </div>
 <div id="giris">
   <h1>B-DET Görüntüleyici</h1>
   <p>B-DET'ten alınan görünüm dosyasını (.bdetg) seçin. Dosya yalnız bu cihazda açılır, hiçbir yere gönderilmez.</p>
-  <button class="ana" id="bDosya">Dosya seç</button>
+  <div class="sira" style="justify-content:center"><button class="ana" id="bDosya" style="flex:0 0 auto">Dosya seç</button><button id="bVazgec" style="flex:0 0 auto; display:none">Modele dön</button></div>
   <input type="file" id="dosya" style="display:none">
+  <div id="sonlar"></div>
   <div id="durum">Sayfa başlatılamadı: bu ekran sayfanın betiğini çalıştırmıyor. Dosyayı bir tarayıcıda açın.</div>
 </div>
 <script>
@@ -192,7 +207,7 @@ async function gzipAc(u) {                       // önce tarayıcının açıc�
   }
   return sisir(u);
 }
-async function ac(veri) {                        // veri: Uint8Array ya da dosya (Blob)
+async function ac(veri, ad) {                    // veri: Uint8Array ya da dosya (Blob); ad verilirse "son açılanlar"a saklanır
   if (!gl) { durum('Bu tarayıcı 3B görünümü desteklemiyor (WebGL 2 gerekli).'); return; }
   durum('Dosya açılıyor…');
   await new Promise(r => setTimeout(r, 30));      // yazı ekrana gelsin
@@ -208,7 +223,47 @@ async function ac(veri) {                        // veri: Uint8Array ya da dosya
     C = { liste: bilgi.cizimler || [], veri: cn ? new Uint16Array(ham.slice(cb, cb + cn * 2)) : null, acik: -1 };
     kur(bilgi, pos, ind);
     $('giris').style.display = 'none';
+    if (ad) sonKaydet(ad, u, bilgi.proje || '');
   } catch (e) { durum('Açılamadı: ' + e.message); }
+}
+// ---------------------------------------------------------------------------------------------- son açılan dosyalar
+// Dosyalar yalnız bu cihazda, tarayıcının kendi deposunda durur (en çok SON_SAYI dosya); hiçbir yere gönderilmez.
+const SON_SAYI = 6, SON_BOY = 200e6;
+function depo() { return new Promise((tamam, hata) => { let r; try { r = indexedDB.open('bdet-goruntuleyici', 1); } catch (e) { hata(e); return; }
+  r.onupgradeneeded = () => r.result.createObjectStore('dosyalar', { keyPath: 'ad' });
+  r.onsuccess = () => tamam(r.result); r.onerror = () => hata(r.error); }); }
+function depoIs(kip, is) { return depo().then(d => new Promise((tamam, hata) => { const t = d.transaction('dosyalar', kip), s = t.objectStore('dosyalar');
+  const r = is(s); t.oncomplete = () => { d.close(); tamam(r && r.result); }; t.onerror = t.onabort = () => { d.close(); hata(t.error); }; })); }
+async function sonKaydet(ad, u, proje) {
+  try {
+    if (u.length > SON_BOY) return;
+    await depoIs('readwrite', s => s.put({ ad, proje, t: Date.now(), boy: u.length, veri: u.buffer.slice(u.byteOffset, u.byteOffset + u.length) }));
+    const hepsi = (await sonListe()).sort((a, b) => b.t - a.t);
+    for (const k of hepsi.slice(SON_SAYI)) await depoIs('readwrite', s => s.delete(k.ad));
+  } catch (e) { /* depo yoksa (gizli sekme, dosyadan açılış) saklanmaz */ }
+}
+function sonListe() { return depoIs('readonly', s => s.getAll()).then(l => (l || []).map(k => ({ ad: k.ad, proje: k.proje, t: k.t, boy: k.boy }))); }
+async function sonYaz() {
+  const k = $('sonlar'); k.textContent = '';
+  let l = []; try { l = (await sonListe()).sort((a, b) => b.t - a.t); } catch (e) { return; }
+  if (!l.length) return;
+  const g = document.createElement('div'); g.className = 'grup'; g.textContent = 'Son açılanlar (bu cihazda saklı)'; k.append(g);
+  for (const d of l) {
+    const e = document.createElement('div'); e.className = 'satir';
+    const b = document.createElement('b'); b.textContent = d.ad;
+    const i = document.createElement('i'); i.textContent = new Date(d.t).toLocaleDateString('tr') + ' · ' + (d.boy / 1e6).toLocaleString('tr', { maximumFractionDigits: 1 }) + ' MB';
+    const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Bu cihazdan sil';
+    x.onclick = async ev => { ev.stopPropagation(); try { await depoIs('readwrite', s => s.delete(d.ad)); } catch (e2) {} sonYaz(); };
+    e.append(b, i, x);
+    e.onclick = async () => { try { const r = await depoIs('readonly', s => s.get(d.ad)); if (r) { await ac(new Uint8Array(r.veri)); depoIs('readwrite', s => s.put({ ...r, t: Date.now() })).catch(() => {}); } } catch (e2) { durum('Açılamadı: ' + e2.message); } };
+    k.append(e);
+  }
+}
+function paylas(blob, ad) {                       // telefonda paylaşım penceresi, olmazsa indirme
+  const dosya = new File([blob], ad, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [dosya] })) { navigator.share({ files: [dosya], title: ad }).catch(() => {}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = ad; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function b64(s) { const a = atob(s), u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a.charCodeAt(i); return u; }
 
@@ -284,7 +339,7 @@ function kur(bilgi, pos, ind) {
   secili = -1;
   $('baslik').firstChild.textContent = bilgi.proje || 'B-DET Görüntüleyici';
   $('ozet').textContent = `${bilgi.catimlar.length} çatım markası · ${n} gövde` + (C.liste.length ? ` · ${C.liste.length} çizim` : '');
-  $('sekmeler').style.display = C.liste.length ? 'flex' : 'none'; listeKip = 'catim'; sekmeYaz(); cizimKapat();
+  gruplar = null; listeKip = 'catim'; $('ara').value = ''; sekmeYaz(); cizimKapat();
   boyut(); listeKur(''); sigdir(); bakis('izo'); altKapat();
 }
 function durumYaz() {
@@ -421,9 +476,55 @@ function sec(i) {
 }
 function altKapat() { $('alt').style.display = 'none'; }
 const TUR_AD = { catim: 'Çatım çizimleri', parca: 'Profil parça çizimleri', plaka: 'Plaka çizimleri', montaj: 'Montaj paftası', acilim: 'Açılımlar' };
+let gruplar = null;                                // parça ve cıvata listeleri (gövdelerden toplanır)
+function grupKur() {
+  if (gruplar) return gruplar;
+  const pm = new Map(), cm = new Map(), ck = new Float64Array(M.bilgi.catimlar.length);
+  M.P.forEach((p, i) => {
+    if (p[8] === 3) {
+      const a = p[0] + '|' + p[3] + '|' + p[4], n = parseInt(p[5], 10) || 1;
+      let g = cm.get(a); if (!g) cm.set(a, g = { marka: p[0], standart: p[3], kalite: p[4], adet: 0, no: [] });
+      g.adet += n; g.no.push(i); return;
+    }
+    if (p[1] >= 0 && p[8] < 2) ck[p[1]] += p[7];
+    if (p[8] >= 2 || !p[0]) return;
+    let g = pm.get(p[0]); if (!g) pm.set(p[0], g = { marka: p[0], profil: p[3], malzeme: p[4], boy: p[6], kg: p[7], adet: 0, no: [] });
+    g.adet++; g.no.push(i);
+  });
+  const sirala = l => l.sort((a, b) => a.marka.localeCompare(b.marka, 'tr', { numeric: true }));
+  return gruplar = { parca: sirala([...pm.values()]), civata: sirala([...cm.values()]), catimKg: ck };
+}
+const KIP_ARA = { catim: 'Çatım ara (marka ya da ad)', parca: 'Parça ara (marka ya da profil)', civata: 'Cıvata ara', cizim: 'Çizim ara (marka ya da ad)' };
 function sekmeYaz() {
-  $('sekCatim').className = listeKip === 'catim' ? 'secik' : ''; $('sekCizim').className = listeKip === 'cizim' ? 'secik' : '';
-  $('ara').placeholder = listeKip === 'catim' ? 'Çatım ara (marka ya da ad)' : 'Çizim ara (marka ya da ad)';
+  const g = M ? grupKur() : null;
+  document.querySelectorAll('#sekmeler button').forEach(b => {
+    b.className = b.dataset.k === listeKip ? 'secik' : '';
+    b.style.display = (b.dataset.k === 'cizim' && !C.liste.length) || (b.dataset.k === 'civata' && g && !g.civata.length) ? 'none' : '';
+  });
+  $('ara').placeholder = KIP_ARA[listeKip];
+  $('bCsv').style.display = listeKip === 'cizim' ? 'none' : '';
+}
+function satirYap(frag, kalin, soluk, sag, tikla, renk) {
+  const e = document.createElement('div'); e.className = 'satir';
+  if (renk) { const r = document.createElement('div'); r.className = 'renk'; r.style.background = `rgb(${renk[0] * 255},${renk[1] * 255},${renk[2] * 255})`; e.append(r); }
+  const b = document.createElement('b'); b.textContent = kalin;
+  const i = document.createElement('i'); i.textContent = soluk;
+  const u = document.createElement('u'); u.textContent = sag;
+  e.append(b, i, u); e.onclick = tikla; frag.append(e);
+}
+function yalnizNo(no) {                            // yalnız verilen gövdeler görünür, görünüm onlara gider
+  M.gorunur.fill(0); for (const i of no) M.gorunur[i] = 1;
+  sec(-1); kutuyaGit(kutuBul(i => M.gorunur[i])); $('liste').style.display = 'none';
+}
+function listeCsv() {                              // açık sekmedeki liste, noktalı virgülle ayrılmış (Excel açar)
+  const g = grupKur(), s = [], t = x => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"', n = x => String(x).replace('.', ',');
+  if (listeKip === 'catim') { s.push(['Çatım', 'Ad', 'Adet', 'Birim ağırlık (kg)', 'Toplam ağırlık (kg)']);
+    M.bilgi.catimlar.forEach((c, i) => s.push([c[0], c[1], c[2], n((g.catimKg[i] / Math.max(1, c[2])).toFixed(1)), n(g.catimKg[i].toFixed(1))])); }
+  else if (listeKip === 'parca') { s.push(['Parça', 'Profil', 'Malzeme', 'Boy (mm)', 'Adet', 'Birim ağırlık (kg)', 'Toplam ağırlık (kg)']);
+    for (const p of g.parca) s.push([p.marka, p.profil, p.malzeme, p.boy, p.adet, n(p.kg.toFixed(2)), n((p.kg * p.adet).toFixed(1))]); }
+  else { s.push(['Cıvata', 'Standart', 'Kalite', 'Adet']); for (const c of g.civata) s.push([c.marka, c.standart, c.kalite, c.adet]); }
+  const ad = { catim: 'catim-listesi', parca: 'parca-listesi', civata: 'civata-listesi' }[listeKip];
+  paylas(new Blob(['\ufeff' + s.map(r => r.map(t).join(';')).join('\r\n')], { type: 'text/csv' }), (M.bilgi.proje ? M.bilgi.proje + ' ' : '') + ad + '.csv');
 }
 function cizimBul(marka, turler) { return C.liste.findIndex(c => c.marka === marka && turler.includes(c.tur)); }
 function cizimListesi(a) {
@@ -445,20 +546,22 @@ function cizimListesi(a) {
 function listeKur(aranan) {
   const k = $('satirlar'); k.textContent = '';
   const a = aranan.trim().toLocaleLowerCase('tr');
-  if (listeKip === 'cizim') { cizimListesi(a); return; }
-  const frag = document.createDocumentFragment();
-  M.bilgi.catimlar.forEach((c, no) => {
-    if (a && !(c[0] + ' ' + c[1]).toLocaleLowerCase('tr').includes(a)) return;
-    const e = document.createElement('div'); e.className = 'satir';
-    const r = document.createElement('div'); r.className = 'renk'; const rk = renkSec(c[0]);
-    r.style.background = `rgb(${rk[0] * 255},${rk[1] * 255},${rk[2] * 255})`;
-    const b = document.createElement('b'); b.textContent = c[0];
-    const i = document.createElement('i'); i.textContent = c[1];
-    const u = document.createElement('u'); u.textContent = c[2] + ' adet';
-    e.append(r, b, i, u);
-    e.onclick = () => { yalniz(q => q[1] === no); $('liste').style.display = 'none'; };
-    frag.append(e);
-  });
+  if (listeKip === 'cizim') { cizimListesi(a); $('listeOzet').textContent = C.liste.length + ' çizim'; return; }
+  const frag = document.createDocumentFragment(), g = grupKur(), uyar = s => !a || s.toLocaleLowerCase('tr').includes(a);
+  let sayi_ = 0, kg = 0, adet = 0;
+  if (listeKip === 'parca') {
+    for (const p of g.parca) { if (!uyar(p.marka + ' ' + p.profil + ' ' + p.malzeme)) continue; sayi_++; adet += p.adet; kg += p.kg * p.adet;
+      satirYap(frag, p.marka, p.profil + (p.boy ? ' · ' + sayi(p.boy, 0) : ''), p.adet + ' ad · ' + sayi(p.kg, 1) + ' kg', () => yalnizNo(p.no)); }
+    $('listeOzet').textContent = `${sayi_} parça markası · ${sayi(adet, 0)} adet · ${sayi(kg, 0)} kg (net, gövde hacminden)`;
+  } else if (listeKip === 'civata') {
+    for (const c of g.civata) { if (!uyar(c.marka + ' ' + c.standart + ' ' + c.kalite)) continue; sayi_++; adet += c.adet;
+      satirYap(frag, c.marka, [c.standart, c.kalite].filter(Boolean).join(' · '), c.adet + ' adet', () => yalnizNo(c.no)); }
+    $('listeOzet').textContent = `${sayi_} cıvata türü · ${sayi(adet, 0)} adet`;
+  } else {
+    M.bilgi.catimlar.forEach((c, no) => { if (!uyar(c[0] + ' ' + c[1])) return; sayi_++; adet += c[2]; kg += g.catimKg[no];
+      satirYap(frag, c[0], c[1], c[2] + ' ad · ' + sayi(g.catimKg[no] / Math.max(1, c[2]), 0) + ' kg', () => { yalniz(q => q[1] === no); $('liste').style.display = 'none'; }, renkSec(c[0])); });
+    $('listeOzet').textContent = `${sayi_} çatım markası · ${sayi(adet, 0)} adet · ${sayi(kg, 0)} kg (net)`;
+  }
   k.append(frag);
 }
 function yalniz(filtre) {
@@ -466,8 +569,10 @@ function yalniz(filtre) {
   durumYaz(); kutuyaGit(kutuBul(i => M.gorunur[i]));
 }
 $('bListe').onclick = () => { $('liste').style.display = 'flex'; };
-$('sekCatim').onclick = () => { listeKip = 'catim'; sekmeYaz(); listeKur($('ara').value); };
-$('sekCizim').onclick = () => { listeKip = 'cizim'; sekmeYaz(); listeKur($('ara').value); };
+document.querySelectorAll('#sekmeler button').forEach(b => b.onclick = () => { listeKip = b.dataset.k; $('ara').value = ''; sekmeYaz(); listeKur(''); });
+$('bCsv').onclick = listeCsv;
+$('bBaska').onclick = () => { $('liste').style.display = 'none'; durum(''); sonYaz(); $('bVazgec').style.display = M ? '' : 'none'; $('giris').style.display = 'flex'; };
+$('bVazgec').onclick = () => { $('giris').style.display = 'none'; };
 $('bListeKapat').onclick = () => { $('liste').style.display = 'none'; };
 $('ara').oninput = e => listeKur(e.target.value);
 $('bSigdir').onclick = () => sigdir();
@@ -478,7 +583,7 @@ $('bOdak').onclick = () => { if (secili >= 0) kutuyaGit(kutuBul(i => i === secil
 $('bCatim').onclick = () => { if (secili >= 0) { const p = M.P[secili]; yalniz(q => q[1] === p[1] && q[2] === p[2]); } };
 document.querySelectorAll('#bakis button').forEach(b => b.onclick = () => bakis(b.dataset.b));
 $('bDosya').onclick = () => $('dosya').click();
-$('dosya').onchange = e => { if (e.target.files[0]) ac(e.target.files[0]); };
+$('dosya').onchange = e => { const d = e.target.files[0]; if (d) ac(d, d.name); e.target.value = ''; };
 
 // ---------------------------------------------------------------------------------------------- dokunma / fare
 const isaret = new Map(); let basla = null, cift = null;
@@ -543,7 +648,7 @@ function cSigdir() {
 }
 function cizimAc(no) {
   if (no < 0 || no >= C.liste.length) return;
-  C.acik = no; const c = C.liste[no];
+  C.acik = no; const c = C.liste[no]; olcum.p = []; olcuYaz();
   $('cizim').style.display = 'block';
   $('cBaslik').firstChild.textContent = (c.marka ? c.marka + ' · ' : '') + c.ad;
   $('cOzet').textContent = `${TUR_AD[c.tur] || ''} · ${no + 1} / ${C.liste.length}`;
@@ -593,6 +698,100 @@ function cizimCiz() {
     c2.save(); c2.translate(X, Y); c2.rotate(-aci * Math.PI / 180); c2.scale(gen * (dar ? 0.82 : 1), 1);
     c2.font = `${px}px Arial, Helvetica, "Liberation Sans", sans-serif`; c2.fillText(metin, 0, 0); c2.restore();
   }
+  if (olcum.p.length) {                            // ölçülen noktalar (kağıt mm, çizimin sol altından)
+    const E = p => [ox + p[0] * mm, oy - p[1] * mm];
+    c2.strokeStyle = c2.fillStyle = '#ffd21f'; c2.lineWidth = 1.5 * o;
+    if (olcum.p.length === 2) { const a = E(olcum.p[0]), b = E(olcum.p[1]); c2.beginPath(); c2.moveTo(a[0], a[1]); c2.lineTo(b[0], b[1]); c2.stroke(); }
+    for (const p of olcum.p) { const e = E(p), r = 5 * o; c2.beginPath();
+      if (p[2]) c2.rect(e[0] - r, e[1] - r, 2 * r, 2 * r); else c2.arc(e[0], e[1], r, 0, 6.2832); c2.stroke();
+      c2.beginPath(); c2.moveTo(e[0] - r * 1.8, e[1]); c2.lineTo(e[0] + r * 1.8, e[1]); c2.moveTo(e[0], e[1] - r * 1.8); c2.lineTo(e[0], e[1] + r * 1.8); c2.stroke(); }
+  }
+}
+// ---- çizimde iki nokta arası ölçü: dokunulan yere en yakın çizgi ucu / daire merkezi yakalanır (kare işaret);
+// yakında yoksa dokunulan nokta alınır (yuvarlak işaret). Gerçek ölçü = kağıttaki mesafe × görünüşün ölçeği.
+const olcum = { acik: false, p: [] };
+function olcuYakala(ex, ey) {                      // ekran (CSS pikseli) → [kağıt x, kağıt y, yakalandı mı]
+  const c = C.liste[C.acik], V = C.veri, s = cg.s, q = c.q;
+  const mx = (ex - cg.x) / s, my = c.boy - (ey - cg.y) / s, sinir = 22 / s;
+  let en = sinir * sinir, bx = mx, by = my, var_ = 0, p = c.o;
+  const dene = (x, y) => { const d = (x - mx) * (x - mx) + (y - my) * (y - my); if (d < en) { en = d; bx = x; by = y; var_ = 1; } };
+  for (const g of c.g) for (let i = 0; i < g[3]; i++, p += 4) { dene(V[p] * q, V[p + 1] * q); dene(V[p + 2] * q, V[p + 3] * q); }
+  for (const d of c.d) for (let i = 0; i < d[2]; i++, p += 3) dene(V[p] * q, V[p + 1] * q);
+  return [bx, by, var_];
+}
+function olcuGorunus(c, p) {                       // noktanın içinde olduğu görünüş [x, y, en, boy, ölçek] ya da null
+  let en = null;
+  for (const v of c.v || []) { const x = p[0] + c.x0, y = p[1] + c.y0;
+    const dx = Math.max(v[0] - x, 0, x - v[0] - v[2]), dy = Math.max(v[1] - y, 0, y - v[1] - v[3]), d = Math.hypot(dx, dy);
+    if (d <= 6 && (!en || d < en[0])) en = [d, v]; }
+  return en ? en[1] : null;
+}
+function olcuSonuc() {                             // { yazi, mm (gerçek, biliniyorsa) }
+  const c = C.liste[C.acik], P = olcum.p;
+  if (!olcum.acik && !P.length) return { yazi: '' };
+  if (P.length < 2) return { yazi: P.length ? 'İkinci noktaya dokunun' : 'Ölçü: ilk noktaya dokunun (çizgi ucu ve delik merkezi yakalanır)' };
+  const dx = Math.abs(P[1][0] - P[0][0]), dy = Math.abs(P[1][1] - P[0][1]), d = Math.hypot(dx, dy);
+  const a = olcuGorunus(c, P[0]), b = olcuGorunus(c, P[1]);
+  if (a && b && a === b) { const k = a[4];
+    return { mm: d * k, yazi: `${sayi(d * k, 1)} mm  (yatay ${sayi(dx * k, 1)} · düşey ${sayi(dy * k, 1)})  ·  ölçek 1:${sayi(k, 2)}` + (P[0][2] && P[1][2] ? '' : '  ·  serbest nokta, yaklaşık') }; }
+  return { yazi: `Kağıt üzerinde ${sayi(d, 1)} mm — ` + (a && b ? 'noktalar farklı görünüşlerde, gerçek ölçü verilemez' : 'nokta bir görünüşün içinde değil, gerçek ölçü verilemez') };
+}
+function olcuYaz() { $('cOlcu').textContent = olcuSonuc().yazi; $('cOlc').className = olcum.acik ? 'secik' : ''; cKirli = true; }
+function olcuDokun(ex, ey) { if (olcum.p.length >= 2) olcum.p = []; olcum.p.push(olcuYakala(ex, ey)); olcuYaz(); }
+
+// ---- çizimi PDF olarak paylaşma: sayfa kağıt boyunda, çizgiler vektör (yakınlaşınca bozulmaz), zemin beyaz
+function pdfRenk(h) {                              // beyaz kağıtta okunacak renk: çok açık renkler koyulaşır
+  let r = parseInt(h.slice(1, 3), 16), g = parseInt(h.slice(3, 5), 16), b = parseInt(h.slice(5, 7), 16); const p = 0.3 * r + 0.59 * g + 0.11 * b;
+  if (p > 170) { const k = 110 / p; r *= k; g *= k; b *= k; }
+  return [r, g, b].map(x => (x / 255).toFixed(3)).join(' ');
+}
+const PDF_TR = { 'Ğ': 208, 'İ': 221, 'Ş': 222, 'ğ': 240, 'ı': 253, 'ş': 254, '–': 150, '—': 151, '…': 133, '•': 149, '’': 146, '‘': 145, '“': 147, '”': 148, '€': 128 };
+function pdfMetin(s) { let o = '';
+  for (const h of s) { let k = PDF_TR[h]; if (k === undefined) { k = h.charCodeAt(0); if (k > 255 || (k > 126 && k < 160)) k = 63; }
+    o += k === 40 || k === 41 || k === 92 ? '\\' + String.fromCharCode(k) : String.fromCharCode(k); }
+  return o; }
+async function cizimPdf(paylasma = true) {
+  const c = C.liste[C.acik]; if (!c) return;
+  const V = C.veri, q = c.q, f = x => (Math.round(x * 100) / 100).toString(), K = 72 / 25.4, s = [];
+  s.push(`q ${f(K)} 0 0 ${f(K)} 0 0 cm 1 J 1 j`);
+  let p = c.o, pd = p; for (const g of c.g) pd += g[3] * 4; for (const d of c.d) pd += d[2] * 3;
+  for (const [renk, saydam, sayilar] of c.f) { s.push(pdfRenk(renk) + ' rg ' + (saydam ? '/GS1 gs' : '/GS0 gs'));
+    let yol = [];
+    for (const n of sayilar) { if (n === 0) { if (yol.length) s.push(yol.join(' ') + ' f*'); yol = []; continue; }
+      for (let i = 0; i < n; i++, pd += 2) yol.push(f(V[pd] * q) + ' ' + f(V[pd + 1] * q) + (i ? ' l' : ' m')); yol.push('h'); }
+    if (yol.length) s.push(yol.join(' ') + ' f*'); }
+  s.push('/GS0 gs');
+  for (const [renk, tip, kal, n] of c.g) {
+    s.push(`${pdfRenk(renk)} RG ${f(Math.max(0.1, kal / 100))} w ${tip === 1 ? '[2.2 1.3] 0 d' : tip === 2 ? '[6 1.2 0.6 1.2] 0 d' : '[] 0 d'}`);
+    const yol = []; for (let i = 0; i < n; i++, p += 4) yol.push(`${f(V[p] * q)} ${f(V[p + 1] * q)} m ${f(V[p + 2] * q)} ${f(V[p + 3] * q)} l`);
+    s.push(yol.join(' ') + ' S'); }
+  s.push('[] 0 d');
+  for (const [renk, kal, n] of c.d) { s.push(`${pdfRenk(renk)} RG ${f(Math.max(0.1, kal / 100))} w`);
+    for (let i = 0; i < n; i++, p += 3) { const x = V[p] * q, y = V[p + 1] * q, r = V[p + 2] * q, k = r * 0.5523;
+      s.push(`${f(x + r)} ${f(y)} m ${f(x + r)} ${f(y + k)} ${f(x + k)} ${f(y + r)} ${f(x)} ${f(y + r)} c ${f(x - k)} ${f(y + r)} ${f(x - r)} ${f(y + k)} ${f(x - r)} ${f(y)} c ` +
+             `${f(x - r)} ${f(y - k)} ${f(x - k)} ${f(y - r)} ${f(x)} ${f(y - r)} c ${f(x + k)} ${f(y - r)} ${f(x + r)} ${f(y - k)} ${f(x + r)} ${f(y)} c S`); } }
+  for (const [x, y, h, aci, gen, dar, renk, metin] of c.y) { const a = aci * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+    s.push(`BT ${pdfRenk(renk)} rg /F1 ${f(h / 0.716)} Tf ${f(100 * gen * (dar ? 0.82 : 1))} Tz ${co.toFixed(4)} ${si.toFixed(4)} ${(-si).toFixed(4)} ${co.toFixed(4)} ${f(x - c.x0)} ${f(y - c.y0)} Tm (${pdfMetin(metin)}) Tj ET`); }
+  s.push('Q');
+  let icerik = Uint8Array.from(s.join('\n'), h => h.charCodeAt(0) & 255), suzgec = '';
+  if (typeof CompressionStream !== 'undefined') { try {
+    const akis = new ReadableStream({ start(k) { k.enqueue(icerik); k.close(); } }).pipeThrough(new CompressionStream('deflate'));
+    icerik = new Uint8Array(await new Response(akis).arrayBuffer()); suzgec = ' /Filter /FlateDecode'; } catch (e) { /* sıkıştırmasız yazılır */ } }
+  const W = f(c.en * K), H = f(c.boy * K), parca = [], yer = []; let boy = 0;
+  const ekle = x => { const u = typeof x === 'string' ? Uint8Array.from(x, h => h.charCodeAt(0) & 255) : x; parca.push(u); boy += u.length; };
+  const nesne = (no, govde) => { yer[no] = boy; ekle(`${no} 0 obj\n${govde}\nendobj\n`); };
+  ekle('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  nesne(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  nesne(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  nesne(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /ExtGState << /GS0 << /ca 1 >> /GS1 << /ca 0.28 >> >> >> >>`);
+  yer[4] = boy; ekle(`4 0 obj\n<< /Length ${icerik.length}${suzgec} >>\nstream\n`); ekle(icerik); ekle('\nendstream\nendobj\n');
+  nesne(5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [208 /Gbreve 221 /Idotaccent /Scedilla 240 /gbreve 253 /dotlessi /scedilla] >> >>');
+  const xref = boy; let t = 'xref\n0 6\n0000000000 65535 f \n';
+  for (let i = 1; i <= 5; i++) t += String(yer[i]).padStart(10, '0') + ' 00000 n \n';
+  ekle(t + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const blob = new Blob(parca, { type: 'application/pdf' });
+  if (paylasma) paylas(blob, ((c.marka || c.ad) + (c.marka ? ' ' + (TUR_AD[c.tur] || '') : '')).replace(/[\\/:*?"<>|]/g, '-').trim() + '.pdf');
+  return blob;
 }
 function cizimKare() { requestAnimationFrame(cizimKare); if (C.acik < 0) return; cBoyut(); if (!cKirli) return; cKirli = false; cizimCiz(); }
 function cYakin(k, x, y) {                         // (x, y) ekran noktası sabit kalacak biçimde yaklaş
@@ -602,8 +801,10 @@ function cYakin(k, x, y) {                         // (x, y) ekran noktası sabi
   cg.x = x - (x - cg.x) * k; cg.y = y - (y - cg.y) * k; cg.s = yeni; cKirli = true;
 }
 const cI = new Map(); let cCift = null, cSon = 0;
+let cBas = null;
 cT.addEventListener('pointerdown', e => { cT.setPointerCapture(e.pointerId); cI.set(e.pointerId, [e.clientX, e.clientY]); cCift = null;
-  if (cI.size === 1) { const t = performance.now(); if (t - cSon < 320) cSigdir(); cSon = t; } });
+  cBas = cI.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+  if (cI.size === 1 && !olcum.acik) { const t = performance.now(); if (t - cSon < 320) cSigdir(); cSon = t; } });
 cT.addEventListener('pointermove', e => {
   if (!cI.has(e.pointerId)) return;
   const once = cI.get(e.pointerId); cI.set(e.pointerId, [e.clientX, e.clientY]);
@@ -614,12 +815,16 @@ cT.addEventListener('pointermove', e => {
     cCift = { ara, orta };
   }
 });
-const cBirak = e => { cI.delete(e.pointerId); cCift = null; };
+const cBirak = e => { cI.delete(e.pointerId); cCift = null;
+  if (olcum.acik && cBas && e.type === 'pointerup' && cI.size === 0 && Math.hypot(e.clientX - cBas.x, e.clientY - cBas.y) < 8 && performance.now() - cBas.t < 600) olcuDokun(e.clientX, e.clientY);
+  cBas = null; };
 cT.addEventListener('pointerup', cBirak); cT.addEventListener('pointercancel', cBirak);
 cT.addEventListener('wheel', e => { e.preventDefault(); cYakin(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
 cT.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('resize', () => { cKirli = true; });
 $('cGeri').onclick = cizimKapat; $('cSigdir').onclick = cSigdir;
+$('cOlc').onclick = () => { olcum.acik = !olcum.acik; olcum.p = []; olcuYaz(); };
+$('cPdf').onclick = () => { cizimPdf(true).catch(e => { $('cOlcu').textContent = 'PDF üretilemedi: ' + e.message; }); };
 $('cOnceki').onclick = () => cizimAc((C.acik - 1 + C.liste.length) % C.liste.length);
 $('cSonraki').onclick = () => cizimAc((C.acik + 1) % C.liste.length);
 requestAnimationFrame(cizimKare);
@@ -630,10 +835,11 @@ window.olc = function (n = 20) {
   for (let i = 0; i < n; i++) { kam.yaw += 3; ciz(false); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); }
   kirli = true; return (performance.now() - t) / n;
 };
-window.bdet = { get model() { return M; }, get cizimler() { return C; }, sec, noktadaki, kam, sisir, ac, cizimAc, cizimKapat, cizimCiz, cg };
+window.bdet = { get model() { return M; }, get cizimler() { return C; }, sec, noktadaki, kam, sisir, ac, cizimAc, cizimKapat, cizimCiz, cg,
+  grupKur, listeKur, listeCsv, olcum, olcuDokun, olcuSonuc, olcuYakala, cizimPdf, sonListe, sonYaz, paylas, get kip() { return listeKip; } };
 
 requestAnimationFrame(kare);
-durum('');
+durum(''); sonYaz();
 // adresten açıldıysa: sayfa cihazda saklanır, sonraki açılışlarda internet gerekmez
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (GOMULU) ac(b64(GOMULU));
