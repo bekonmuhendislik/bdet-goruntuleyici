@@ -300,11 +300,21 @@ async function sonYaz() {
     k.append(e);
   }
 }
-function paylas(blob, ad) {                       // telefonda paylaşım penceresi, olmazsa indirme
-  const dosya = new File([blob], ad, { type: blob.type });
-  if (navigator.canShare && navigator.canShare({ files: [dosya] })) { navigator.share({ files: [dosya], title: ad }).catch(() => {}); return; }
+// Paylaşım (0.65.1): dosya adındaki Türkçe harfler sadeleşir (bazı uygulamalar adı bozuk gösteriyordu). Paylaşım penceresi
+// açılamazsa ya da tarayıcı dosya türünü reddederse dosya İNDİRİLİR ve ekrana yazılır (eskiden hata sessizce yutuluyordu).
+// paylasAd: yalnız paylaşım penceresinde kullanılacak ad / tür (tarayıcılar tanımadığı uzantıyı paylaştırmaz).
+function adSade(ad) { const T = { 'ç': 'c', 'Ç': 'C', 'ğ': 'g', 'Ğ': 'G', 'ı': 'i', 'İ': 'I', 'ö': 'o', 'Ö': 'O', 'ş': 's', 'Ş': 'S', 'ü': 'u', 'Ü': 'U' };
+  return ad.replace(/[çÇğĞıİöÖşŞüÜ]/g, h => T[h]).replace(/[^\x20-\x7e]/g, '-'); }
+function bildir(m) { ipucuYaz(m); $('ipucu').style.display = ''; if ($('liste').style.display === 'flex' || genis) $('listeOzet').textContent = m; if (C.acik >= 0) $('cOlcu').textContent = m; }
+function indir(blob, ad) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = ad; document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000); bildir(`"${ad}" indirildi (İndirilenler klasörüne).`);
+}
+function paylas(blob, ad, paylasAd, paylasTur) {
+  ad = adSade(ad); const dosya = new File([blob], paylasAd ? adSade(paylasAd) : ad, { type: paylasTur || blob.type });
+  let olur = false; try { olur = !!(navigator.canShare && navigator.canShare({ files: [dosya] })); } catch (e) { }
+  if (!olur) { indir(blob, ad); return; }
+  navigator.share({ files: [dosya], title: dosya.name }).catch(e => { if (!e || e.name !== 'AbortError') indir(blob, ad); });
 }
 function b64(s) { const a = atob(s), u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a.charCodeAt(i); return u; }
 
@@ -435,6 +445,7 @@ function kutuBul(filtre) {
 }
 function kutuyaGit(b) {
   if (!b) return;
+  if (M) M.merkezSec = false;
   kam.hedef = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
   const r = Math.max(50, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2);
   const en = tuval.width / Math.max(1, tuval.height);
@@ -477,7 +488,8 @@ function ciz(secim) {
 }
 // ---------------------------------------------------------------------------------------------- 3B araçları (0.62.0)
 // Adlar masaüstündeki 3B ekranıyla aynıdır: Kenarlar, Cıvatalar, Betonarme, Ölçü, Döndürme merkezi, Detay noktası seç.
-const arac = { kenar: false, civata: true, beton: true, olcu: false, merkez: false, detay: false, durum: false, aks: false };
+const arac = { kenar: false, civata: true, beton: true, olcu: false, merkez: false, detay: false, durum: false, aks: false, dKutular: true };
+try { arac.dKutular = localStorage.getItem('bdet-dkutu') !== '0'; } catch (e) { }
 let dAyar = false;                                 // kutu ayarlanıyor: model bütün görünür, kutu tel olarak çizilir, yüz noktalarından sürüklenir
 const kirp = () => !!dKutu && !dAyar;
 let dKutu = null;                                  // açık detay kutusu { ad, c [x,y,z], u [x,y] (yatay yön), y [yarı ölçüler: u, u'ya dik, düşey] }
@@ -497,7 +509,7 @@ function aracYaz() {
   $('ipucu').style.display = ''; $('ipucu').style.bottom = dKutu ? ($('dBar').offsetHeight + 6) + 'px' : ''; ipucuYaz();
 }
 function ipucuYaz(s) {
-  $('ipucu').textContent = s || (arac.olcu ? 'Ölçü: dokunun ya da basılı tutup sürükleyin — yakalanan nokta mavi işaretle görünür' : arac.merkez ? 'Döndürme merkezi olacak noktaya dokunun'
+  $('ipucu').textContent = s || (arac.olcu ? 'Ölçü: dokunun ya da basılı tutup sürükleyin — yakalanan nokta mavi işaretle görünür' : arac.merkez ? 'Döndürme merkezi: modelde bir noktaya dokunun — model o noktanın çevresinde döner (yakından bakarken işe yarar)'
     : arac.detay ? 'Detay alınacak birleşime dokunun' : 'Tek parmak: döndür · İki parmak: yaklaştır / kaydır · Dokun: seç');
 }
 function govdeKenar(p) {                            // bir gövdenin keskin kenarları: [köşe no, köşe no, …] (çiftler)
@@ -522,15 +534,22 @@ function govdeKenar(p) {                            // bir gövdenin keskin kena
   }
   return cizgi;
 }
-function kenarKur() {                              // keskin kenarlar: iki yüzün açısı 25°'den büyük olan ya da tek yüze ait kenarlar
+async function kenarKur() {                              // keskin kenarlar: iki yüzün açısı 25°'den büyük olan ya da tek yüze ait kenarlar
   if (M.kenar) return true;
-  if (M.ni / 3 > 2500000) { ipucuYaz('Model çok büyük: kenar çizgileri bu cihazda gösterilmiyor.'); return false; }
-  const P = M.P, cizgi = [];
-  for (const p of P) { const k = govdeKenar(p); for (let j = 0; j < k.length; j++) cizgi.push(k[j]); }
+  if (M.kenarIs) return false;                     // hazırlanıyor
+  // 0.65.1: üçgen sınırı kalktı (2,5 milyonun üstünde kapalıydı); kenarlar parça parça hesaplanır, ekran donmaz, yüzde yazılır
+  const m0 = M, P = M.P; let cizgi = new Uint32Array(1 << 20), n = 0, t = performance.now(); M.kenarIs = true;
+  try {
+    for (let i = 0; i < P.length; i++) { const k = govdeKenar(P[i]);
+      if (n + k.length > cizgi.length) { const y = new Uint32Array(Math.max(cizgi.length * 2, n + k.length)); y.set(cizgi.subarray(0, n)); cizgi = y; }
+      cizgi.set(k, n); n += k.length;
+      if (performance.now() - t > 40) { ipucuYaz(`Kenar çizgileri hazırlanıyor… %${Math.round(100 * i / P.length)}`); await new Promise(r => setTimeout(r)); t = performance.now(); if (M !== m0) return false; } }
+    cizgi = cizgi.subarray(0, n);
+  } catch (e) { ipucuYaz('Kenar çizgileri hazırlanamadı (cihazın belleği yetmedi).'); return false; } finally { m0.kenarIs = false; }
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, M.bp); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
   gl.bindBuffer(gl.ARRAY_BUFFER, M.bn); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
-  const bi = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bi); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(cizgi), gl.STATIC_DRAW);
+  const bi = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bi); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cizgi, gl.STATIC_DRAW);
   gl.bindVertexArray(null); M.kenar = { vao, n: cizgi.length }; return true;
 }
 function kutuMatris(k) {                           // dünya → kutu (içerisi −1…1)
@@ -639,8 +658,8 @@ function kirpCizgi(mvp, a, b) {                    // dünya doğrusu → [ekran
   if (wa <= e) a = ara((e * 2 - wa) / (wb - wa)); else if (wb <= e) b = ara((wa - e * 2) / (wa - wb));
   const ea = ekrana(mvp, a), eb = ekrana(mvp, b); return ea && eb ? [ea, eb] : null;
 }
-function aksCiz(mvp) {
-  const s = $('aksS'); if (!M || !arac.aks || !M.akslar.length) { if (s.firstChild) s.textContent = ''; return; }
+function aksHtml(mvp) {
+  if (!M || !arac.aks || !M.akslar.length) return '';
   const z0 = M.kotlar.length ? Math.min(...M.kotlar.map(k => k[1])) : M.alt[2], R = '#7fd1ff'; let h = '';
   const balon = (e, ad) => `<circle cx="${e[0]}" cy="${e[1]}" r="11" fill="#12151a" stroke="${R}" stroke-width="1.5"/><text x="${e[0]}" y="${e[1] + 4}" text-anchor="middle" fill="${R}" font-size="${ad.length > 2 ? 9 : 12}">${ad.replace(/[<&>]/g, '')}</text>`;
   const ic = e => e[0] > -40 && e[1] > -40 && e[0] < tuval.clientWidth + 40 && e[1] < tuval.clientHeight + 40;
@@ -653,7 +672,27 @@ function aksCiz(mvp) {
     if (k) h += `<line x1="${k[0][0]}" y1="${k[0][1]}" x2="${k[1][0]}" y2="${k[1][1]}" stroke="${R}" stroke-width="1.5"/>`;
     for (const kt of M.kotlar) { const e = ekrana(mvp, [x, y, kt[1]]); if (!e || !ic(e)) continue;
       h += `<line x1="${e[0] - 6}" y1="${e[1]}" x2="${e[0] + 6}" y2="${e[1]}" stroke="${R}" stroke-width="1.5"/><text x="${e[0] - 10}" y="${e[1] + 4}" text-anchor="end" fill="${R}" font-size="12" stroke="#12151a" stroke-width="3" paint-order="stroke">${String(kt[0]).replace(/[<&>]/g, '')}</text>`; } }
-  s.innerHTML = h;
+  return h;
+}
+// Kayıtlı detayların yeri (0.65.1): masaüstündeki "Detayları göster" gibi, kutular modelin üstünde adlarıyla çizilir;
+// ada dokununca detay açılır. Bir detay açıkken çizilmez. Döndürme merkezi: kullanıcı seçtiyse soluk artı.
+function detayHtml(mvp) {
+  if (!M || !arac.dKutular || dKutu || !M.detaylar.length) return '';
+  let h = '';
+  M.detaylar.forEach((k, no) => { const E3 = kutuEksen(k), K = [];
+    for (let n = 0; n < 8; n++) K.push([0, 1, 2].map(i => k.c[i] + E3[0][i] * (n & 1 ? 1 : -1) * k.y[0] + E3[1][i] * (n & 2 ? 1 : -1) * k.y[1] + E3[2][i] * (n & 4 ? 1 : -1) * k.y[2]));
+    for (let a = 0; a < 8; a++) for (const bit of [1, 2, 4]) { const b = a | bit; if (b === a) continue; const c = kirpCizgi(mvp, K[a], K[b]);
+      if (c) h += `<line x1="${c[0][0]}" y1="${c[0][1]}" x2="${c[1][0]}" y2="${c[1][1]}" stroke="#f5a623" stroke-width="1.5" opacity=".75"/>`; }
+    const e = ekrana(mvp, [k.c[0], k.c[1], k.c[2] + k.y[2]]); if (!e || e[0] < -40 || e[1] < -40 || e[0] > tuval.clientWidth + 40 || e[1] > tuval.clientHeight + 40) return;
+    const ad = String(k.ad || 'Detay').replace(/[<&>]/g, ''), w = ad.length * 7.5 + 16;
+    h += `<g data-d="${no}" style="pointer-events:auto; cursor:pointer"><rect x="${e[0] - w / 2}" y="${e[1] - 30}" width="${w}" height="24" rx="6" fill="#12151a" stroke="#f5a623" stroke-width="1.5"/><text x="${e[0]}" y="${e[1] - 13}" text-anchor="middle" fill="#f5a623" font-size="13" font-weight="600">${ad}</text></g>`; });
+  return h;
+}
+function aksCiz(mvp) {
+  const s = $('aksS'); let h = aksHtml(mvp) + detayHtml(mvp);
+  if (M && M.merkezSec && !dKutu) { const e = ekrana(mvp, kam.hedef);
+    if (e) h += `<g stroke="#ffffff" stroke-width="1.5" opacity=".45" fill="none"><circle cx="${e[0]}" cy="${e[1]}" r="6"/><path d="M${e[0] - 12} ${e[1]}H${e[0] + 12}M${e[0]} ${e[1] - 12}V${e[1] + 12}"/></g>`; }
+  if (h !== s._h) { s._h = h; s.innerHTML = h; }
 }
 function o3Ciz(mvp) {                              // 3B'nin üstündeki ölçü çizgisi
   const s = $('o3'); if (!olcu3.p.length && !dAyar && !olcu3.aday) { if (s.firstChild) s.textContent = ''; return; }
@@ -678,7 +717,7 @@ function olcu3Ekle(p) { if (olcu3.p.length >= 2) olcu3.p = []; olcu3.p.push(p); 
 function dokunuldu(x, y) {                         // 3B'de tek dokunuş: açık araca göre davranır
   if (dAyar) return;
   const i = noktadaki(x, y), nokta = i >= 0 ? vurus(i, isin(x, y)) : null;
-  if (arac.merkez) { if (nokta) { kam.hedef = nokta; arac.merkez = false; aracYaz(); kirli = true; } return; }
+  if (arac.merkez) { if (nokta) { kam.hedef = nokta; M.merkezSec = true; arac.merkez = false; aracYaz(); kirli = true; ipucuYaz('Döndürme merkezi ayarlandı (soluk artı işareti): model artık bu noktanın çevresinde döner. "Sığdır" merkezi modelin ortasına geri alır.'); } return; }
   if (arac.olcu) { if (i < 0) return; const p = koseYakala(i, x, y, nokta); if (!p) { ipucuYaz('Burada yakalanacak nokta yok (Yakalama ayarına bakın).'); return; } olcu3Ekle(p); return; }
   if (arac.detay) { if (nokta) { arac.detay = false; detayNoktadan(i, nokta); } return; }
   M.sonNokta = nokta; sec(i);
@@ -693,7 +732,7 @@ function menuAc(dugme, secenekler) {               // küçük açılır menü: 
   const r = dugme.getBoundingClientRect(); m.style.display = 'flex';
   m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = (r.top - m.offsetHeight - 6 < 6 ? Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 6) : r.top - m.offsetHeight - 6) + 'px';
 }
-document.addEventListener('pointerdown', e => { if (!$('menu').contains(e.target) && e.target.id !== 'bBenzer' && e.target.id !== 'cYakala' && e.target.dataset.a !== 'yakala' && e.target.dataset.a !== 'durum') $('menu').style.display = 'none'; }, true);
+document.addEventListener('pointerdown', e => { if (!$('menu').contains(e.target) && e.target.id !== 'bBenzer' && e.target.id !== 'cYakala' && e.target.dataset.a !== 'yakala' && e.target.dataset.a !== 'durum' && e.target.dataset.a !== 'detaylar') $('menu').style.display = 'none'; }, true);
 function kare() {
   requestAnimationFrame(kare);
   if (!M) return;
@@ -1005,7 +1044,7 @@ function yalniz(filtre) {
 $('bListe').onclick = () => { $('liste').style.display = 'flex'; };
 document.querySelectorAll('#sekmeler button').forEach(b => b.onclick = () => { listeKip = b.dataset.k; $('ara').value = ''; sekmeYaz(); listeKur(''); });
 $('bCsv').onclick = listeCsv;
-$('bDurumVer').onclick = () => paylas(durumDosya(), ((M.bilgi.proje || 'proje').replace(/[\\/:*?"<>|]+/g, '-') || 'proje') + '-durum.bdetd');
+$('bDurumVer').onclick = () => { const ad = (String(M.bilgi.proje || 'proje').replace(/[\\/:*?"<>|]+/g, '-') || 'proje') + '-durum.bdetd'; paylas(durumDosya(), ad, ad + '.txt', 'text/plain'); };
 $('bDurumAl').onclick = () => $('durumDosya').click();
 $('durumDosya').onchange = e => { const d = e.target.files[0]; if (d) durumAl(d); e.target.value = ''; };
 $('bBaska').onclick = () => { $('liste').style.display = 'none'; durum(''); sonYaz(); $('bVazgec').style.display = M ? '' : 'none'; $('giris').style.display = 'flex'; };
@@ -1019,10 +1058,12 @@ $('bGizle').onclick = () => { if (secili >= 0) { for (const i of seciliNo()) M.g
 $('bYalniz').onclick = () => { if (secili < 0) return; const s = seciliNo(); M.gorunur.fill(0); for (const i of s) M.gorunur[i] = 1; durumYaz(); kutuyaGit(kutuBul(i => M.gorunur[i])); };
 $('bBenzer').onclick = e => menuAc(e.currentTarget, [['Aynı adlı elemanlar', () => benzerSec('ad')], ['Aynı profilli elemanlar', () => benzerSec('profil')]]);
 $('bDetay').onclick = () => { if (secili < 0) return; const i = secili, k = M.kutu, n = M.sonNokta || [0, 1, 2].map(a => (k[i * 6 + a] + k[i * 6 + 3 + a]) / 2); detayNoktadan(i, n); };
+$('aksS').addEventListener('click', e => { const g = e.target.closest('[data-d]'); if (g && M && M.detaylar[+g.dataset.d]) detayAc(M.detaylar[+g.dataset.d]); });
 document.querySelectorAll('#arac button').forEach(b => b.onclick = () => { const a = b.dataset.a; if (!M) return;
-  if (a === 'detaylar') { listeKip = 'detay'; $('ara').value = ''; sekmeYaz(); listeKur(''); $('liste').style.display = 'flex'; return; }
+  if (a === 'detaylar') { menuAc(b, [[arac.dKutular ? 'Detay kutularını gizle' : 'Detay kutularını modelde göster', () => { arac.dKutular = !arac.dKutular; try { localStorage.setItem('bdet-dkutu', arac.dKutular ? '1' : '0'); } catch (e) { } kirli = true; }],
+    ['Detay listesi', () => { listeKip = 'detay'; $('ara').value = ''; sekmeYaz(); listeKur(''); $('liste').style.display = 'flex'; }]]); return; }
   if (a === 'yakala') { yakalaMenu(b, [['kose', 'Köşe'], ['orta3', 'Kenar ortası'], ['yuzey', 'Yüzey noktası (yaklaşık)']]); return; }
-  if (a === 'kenar') { arac.kenar = !arac.kenar && kenarKur(); }
+  if (a === 'kenar') { if (arac.kenar) arac.kenar = false; else { kenarKur().then(ok => { if (ok) { arac.kenar = true; ipucuYaz(''); } aracYaz(); kirli = true; }); return; } }
   else if (a === 'durum') { menuAc(b, [['Çatım durumu', () => durumKipSec('catim')], ['Parça durumu', () => durumKipSec('parca')]].concat(arac.durum ? [['Durum renklerini kapat', () => durumKipSec('')]] : [])); return; }
   else if (a === 'aks') { arac.aks = !arac.aks; try { localStorage.setItem('bdet-aks', arac.aks ? '1' : '0'); } catch (e) { } }
   else if (a === 'civata' || a === 'beton') { arac[a] = !arac[a]; M.turGizli[a === 'civata' ? 3 : 4] = arac[a] ? 0 : 1; durumYaz(); }
@@ -1321,6 +1362,7 @@ window.olc = function (n = 20) {
 };
 window.bdet = { get model() { return M; }, get cizimler() { return C; }, sec, noktadaki, kam, sisir, ac, cizimAc, cizimKapat, cizimCiz, cg,
   yakala, aday3, koseYakala, govdeKenar,
+  adSade, paylas, kenarKur,
   durumAta, durumOzet, durumOzetP, durumKipSec, parcaAta, parcaSay, parcaAsama, durumDosya, durumAl, govdeKimlik, asamaNo,
   kutuTut, kutuSurukle, kutuYuzler, get dAyar() { return dAyar; },
   arac, olcu3, olcu3Yazi, detayAc, detayBak, detayKapat, dokunuldu, benzerSec, kenarKur, duzen, vurus, isin, cokSec, get dKutu() { return dKutu; }, get genis() { return genis; },
@@ -1333,7 +1375,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 // Yeni sürüm uyarısı (0.64.1): yayın betiği sayfanın özetini buraya ve yanındaki surum.json dosyasına yazar. Sayfa açıkken
 // (açılışta, öne gelince, yarım saatte bir) dosyaya bakılır; özet farklıysa "Yeni sürüm var — Yenile" çıkar. Kendiliğinden
 // yenilenmez (açık iş yarıda kalmasın). Tek dosyalık deneme sayfasında özet boştur, bakılmaz.
-const SAYFA_OZET = '5eec98c501bc';
+const SAYFA_OZET = 'eebaa734ede2';
 let yeniSorma = false;
 async function surumBak() {
   if (!SAYFA_OZET || yeniSorma || document.hidden) return;

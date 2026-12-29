@@ -1,5 +1,5 @@
 // B-DET Görüntüleyici: sayfayı cihazda saklar (internetsiz açılış). Sürüm değişince eski kopya silinir.
-const AD = 'bdet-goruntuleyici-5eec98c501bc';
+const AD = 'bdet-goruntuleyici-eebaa734ede2';
 const DOSYALAR = ['./', 'index.html', 'manifest.webmanifest', 'simge-180.png', 'simge-192.png', 'simge-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(AD).then(c => c.addAll(DOSYALAR))); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== AD).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
