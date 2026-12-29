@@ -113,6 +113,7 @@
   <button data-d="vazgec" class="dA">Vazgeç</button><button data-d="onay" class="dA ana">Onayla</button>
 </div>
 <div id="menu"></div>
+<div id="yeniS" style="display:none; position:fixed; left:50%; transform:translateX(-50%); top:calc(8px + env(safe-area-inset-top)); z-index:10; background:var(--kutu); border:1px solid var(--vurgu); border-radius:10px; padding:8px 10px; gap:10px; align-items:center; box-shadow:0 6px 24px #0008; font-size:14px; white-space:nowrap">Yeni sürüm var <button id="bYenile" class="ana" style="min-height:34px; padding:4px 12px">Yenile</button><button id="bYeniK" style="min-height:34px; padding:4px 10px" title="Sonra">✕</button></div>
 <div id="ipucu">Tek parmak: döndür · İki parmak: yaklaştır / kaydır · Dokun: seç</div>
 <div id="alt">
   <div class="ust2">
@@ -1262,6 +1263,19 @@ requestAnimationFrame(kare);
 durum(''); sonYaz();
 // adresten açıldıysa: sayfa cihazda saklanır, sonraki açılışlarda internet gerekmez
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Yeni sürüm uyarısı (0.64.1): yayın betiği sayfanın özetini buraya ve yanındaki surum.json dosyasına yazar. Sayfa açıkken
+// (açılışta, öne gelince, yarım saatte bir) dosyaya bakılır; özet farklıysa "Yeni sürüm var — Yenile" çıkar. Kendiliğinden
+// yenilenmez (açık iş yarıda kalmasın). Tek dosyalık deneme sayfasında özet boştur, bakılmaz.
+const SAYFA_OZET = 'da2860ae5e81';
+let yeniSorma = false;
+async function surumBak() {
+  if (!SAYFA_OZET || yeniSorma || document.hidden) return;
+  try { const r = await fetch('surum.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+    const d = await r.json(); if (d && d.ozet && d.ozet !== SAYFA_OZET) $('yeniS').style.display = 'flex'; } catch (e) { }
+}
+$('bYenile').onclick = () => location.reload();
+$('bYeniK').onclick = () => { $('yeniS').style.display = 'none'; yeniSorma = true; };
+document.addEventListener('visibilitychange', surumBak); setInterval(surumBak, 1800000); setTimeout(surumBak, 4000);
 if (GOMULU) ac(b64(GOMULU));
 else {                                           // sayfa bir adreste duruyorsa: ?dosya=ad.bdetg ile yanındaki dosya açılır
   const ad = new URLSearchParams(location.search).get('dosya');
