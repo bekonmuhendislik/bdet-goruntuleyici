@@ -17,7 +17,7 @@
   body { --sol:0px; --sag:0px; }
   canvas { display:block; touch-action:none; }
   #tuval { position:fixed; top:0; left:var(--sol); width:calc(100% - var(--sol) - var(--sag)); height:100%; }
-  #o3 { position:fixed; top:0; left:var(--sol); width:calc(100% - var(--sol) - var(--sag)); height:100%; pointer-events:none; }
+  #aksS, #o3 { position:fixed; top:0; left:var(--sol); width:calc(100% - var(--sol) - var(--sag)); height:100%; pointer-events:none; }
   #cTuval { position:absolute; inset:0; width:100%; height:100%; }
   button { font:inherit; color:var(--yazi); background:var(--kutu); border:1px solid var(--cizgi); border-radius:8px;
            padding:8px 12px; min-height:40px; cursor:pointer; }
@@ -90,6 +90,7 @@
 </head>
 <body>
 <canvas id="tuval"></canvas>
+<svg id="aksS"></svg>
 <svg id="o3"></svg>
 <div id="ust">
   <button id="bListe" title="Çatımlar">☰</button>
@@ -99,7 +100,7 @@
 </div>
 <div id="arac">
   <button data-a="kenar" title="Parça kenar çizgileri">Kenarlar</button><button data-a="civata" class="secik">Cıvatalar</button><button data-a="beton" class="secik">Betonarme</button>
-  <button data-a="durum" title="Gövdeler imalat / montaj durumuna göre renklenir">Durum renkleri</button><button data-a="olcu" title="İki noktaya dokunun">Ölçü</button><button data-a="yakala" title="Ölçü alırken yakalanacak noktalar">Yakalama ▾</button><button data-a="merkez" title="Dokunulan nokta döndürme merkezi olur">⊕ Döndürme merkezi</button>
+  <button data-a="aks" title="Aks çizgileri ve kot cetveli">Akslar</button><button data-a="durum" title="Gövdeler imalat / montaj durumuna göre renklenir">Durum renkleri</button><button data-a="olcu" title="İki noktaya dokunun">Ölçü</button><button data-a="yakala" title="Ölçü alırken yakalanacak noktalar">Yakalama ▾</button><button data-a="merkez" title="Dokunulan nokta döndürme merkezi olur">⊕ Döndürme merkezi</button>
   <button data-a="detay" title="Bir birleşime dokunun: çevresi kutuyla kesilir">Detay noktası seç</button><button data-a="detaylar">Detaylar</button>
 </div>
 <div id="bakis">
@@ -378,7 +379,10 @@ function kur(bilgi, pos, ind) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gen, yuk, 0, gl.RGBA, gl.UNSIGNED_BYTE, durumD);
   M = { bilgi, P, n, kutu, vao, ni: bilgi.ni, gen, yuk, durumD, renk, doku, gorunur: new Uint8Array(n).fill(1), pos, ind, bp, bn, kenar: null,
         turGizli: [0, 0, 0, 0, 0], detaylar: bilgi.detaylar || [] };
-  dKutu = null; olcu3.p = []; arac.kenar = false; arac.durum = false; durumKur(bilgi); aracYaz();
+  dKutu = null; olcu3.p = []; arac.kenar = false; arac.durum = false; durumKur(bilgi);
+  M.alt = [Infinity, Infinity, Infinity]; for (let i = 0; i < M.n; i++) for (let a = 0; a < 3; a++) M.alt[a] = Math.min(M.alt[a], M.kutu[i * 6 + a]);
+  M.akslar = Array.isArray(bilgi.akslar) ? bilgi.akslar : []; M.kotlar = Array.isArray(bilgi.kotlar) ? bilgi.kotlar : [];
+  try { arac.aks = M.akslar.length > 0 && localStorage.getItem('bdet-aks') !== '0'; } catch (e) { arac.aks = M.akslar.length > 0; } aracYaz();
   secili = -1;
   $('baslik').firstChild.textContent = bilgi.proje || 'B-DET Görüntüleyici';
   $('ozet').textContent = `${bilgi.catimlar.length} çatım markası · ${n} gövde` + (C.liste.length ? ` · ${C.liste.length} çizim` : '');
@@ -468,11 +472,11 @@ function ciz(secim) {
   gl.drawElements(gl.TRIANGLES, M.ni, gl.UNSIGNED_INT, 0);
   gl.disable(gl.POLYGON_OFFSET_FILL);
   if (!secim && arac.kenar && M.kenar) { gl.uniform1i(U.uKenar, 1); gl.bindVertexArray(M.kenar.vao); gl.drawElements(gl.LINES, M.kenar.n, gl.UNSIGNED_INT, 0); }
-  if (!secim) o3Ciz(mvp);
+  if (!secim) { o3Ciz(mvp); aksCiz(mvp); }
 }
 // ---------------------------------------------------------------------------------------------- 3B araçları (0.62.0)
 // Adlar masaüstündeki 3B ekranıyla aynıdır: Kenarlar, Cıvatalar, Betonarme, Ölçü, Döndürme merkezi, Detay noktası seç.
-const arac = { kenar: false, civata: true, beton: true, olcu: false, merkez: false, detay: false, durum: false };
+const arac = { kenar: false, civata: true, beton: true, olcu: false, merkez: false, detay: false, durum: false, aks: false };
 let dAyar = false;                                 // kutu ayarlanıyor: model bütün görünür, kutu tel olarak çizilir, yüz noktalarından sürüklenir
 const kirp = () => !!dKutu && !dAyar;
 let dKutu = null;                                  // açık detay kutusu { ad, c [x,y,z], u [x,y] (yatay yön), y [yarı ölçüler: u, u'ya dik, düşey] }
@@ -484,7 +488,8 @@ function aracYaz() {
     if (a === 'beton') b.style.display = M && M.P.some(p => p[8] === 4) ? '' : 'none';
     if (a === 'detaylar') b.style.display = M && M.detaylar.length ? '' : 'none';
     if (a === 'durum') b.style.display = M && M.kimlik ? '' : 'none';
-    if (a === 'yakala') b.style.display = arac.olcu ? '' : 'none'; });
+    if (a === 'yakala') b.style.display = arac.olcu ? '' : 'none';
+    if (a === 'aks') b.style.display = M && M.akslar.length ? '' : 'none'; });
   $('dBar').style.display = dKutu ? 'flex' : 'none';
   if (dKutu) $('dAd').textContent = dAyar ? dKutu.ad + ' — kutuyu yüzlerindeki noktalardan sürükleyip ayarlayın, sonra onaylayın' : dKutu.ad + ' — detay (kutunun dışı gizli) · A / B görünüşü, Plan';
   document.querySelectorAll('#dBar .dG').forEach(b => b.style.display = dAyar ? 'none' : ''); document.querySelectorAll('#dBar .dA').forEach(b => b.style.display = dAyar ? '' : 'none');
@@ -623,6 +628,31 @@ function olcu3Yazi() {
   const P = olcu3.p; if (P.length < 2) return '';
   const dx = Math.abs(P[1][0] - P[0][0]), dy = Math.abs(P[1][1] - P[0][1]), dz = Math.abs(P[1][2] - P[0][2]);
   return `${sayi(Math.hypot(dx, dy, dz), 1)} mm  (ΔX ${sayi(dx, 1)} · ΔY ${sayi(dy, 1)} · ΔZ ${sayi(dz, 1)})` + (P[0][3] && P[1][3] ? '' : ' · yaklaşık');
+}
+// Akslar ve kotlar (0.64.0): aks çizgileri en alt kotta, iki ucunda adı; kot cetveli aks alanının köşesinin 1,5 m dışında
+// düşey çizgi (masaüstündeki 3B ile aynı kural). Bakışın arkasına geçen çizgi yakın düzlemde kırpılır.
+function kirpCizgi(mvp, a, b) {                    // dünya doğrusu → [ekran a, ekran b] (görünmüyorsa null)
+  const W = p => mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15], wa = W(a), wb = W(b), e = 1e-3;
+  if (wa <= e && wb <= e) return null;
+  const ara = t => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t);
+  if (wa <= e) a = ara((e * 2 - wa) / (wb - wa)); else if (wb <= e) b = ara((wa - e * 2) / (wa - wb));
+  const ea = ekrana(mvp, a), eb = ekrana(mvp, b); return ea && eb ? [ea, eb] : null;
+}
+function aksCiz(mvp) {
+  const s = $('aksS'); if (!M || !arac.aks || !M.akslar.length) { if (s.firstChild) s.textContent = ''; return; }
+  const z0 = M.kotlar.length ? Math.min(...M.kotlar.map(k => k[1])) : M.alt[2], R = '#7fd1ff'; let h = '';
+  const balon = (e, ad) => `<circle cx="${e[0]}" cy="${e[1]}" r="11" fill="#12151a" stroke="${R}" stroke-width="1.5"/><text x="${e[0]}" y="${e[1] + 4}" text-anchor="middle" fill="${R}" font-size="${ad.length > 2 ? 9 : 12}">${ad.replace(/[<&>]/g, '')}</text>`;
+  const ic = e => e[0] > -40 && e[1] > -40 && e[0] < tuval.clientWidth + 40 && e[1] < tuval.clientHeight + 40;
+  for (const a of M.akslar) { const p0 = [a[1], a[2], z0], p1 = [a[3], a[4], z0], k = kirpCizgi(mvp, p0, p1); if (!k) continue;
+    h += `<line x1="${k[0][0]}" y1="${k[0][1]}" x2="${k[1][0]}" y2="${k[1][1]}" stroke="${R}" stroke-width="1" stroke-dasharray="10 4 2 4" opacity=".8"/>`;
+    const e0 = ekrana(mvp, p0), e1 = ekrana(mvp, p1); if (e0 && ic(e0)) h += balon(e0, a[0]); if (e1 && ic(e1)) h += balon(e1, a[0]); }
+  if (M.kotlar.length > 1) { let x = Infinity, y = Infinity; for (const a of M.akslar) { x = Math.min(x, a[1], a[3]); y = Math.min(y, a[2], a[4]); }
+    x = Math.min(x, M.alt[0]) - 1500; y = Math.min(y, M.alt[1]) - 1500;
+    const zs = M.kotlar.map(k => k[1]), k = kirpCizgi(mvp, [x, y, Math.min(...zs)], [x, y, Math.max(...zs)]);
+    if (k) h += `<line x1="${k[0][0]}" y1="${k[0][1]}" x2="${k[1][0]}" y2="${k[1][1]}" stroke="${R}" stroke-width="1.5"/>`;
+    for (const kt of M.kotlar) { const e = ekrana(mvp, [x, y, kt[1]]); if (!e || !ic(e)) continue;
+      h += `<line x1="${e[0] - 6}" y1="${e[1]}" x2="${e[0] + 6}" y2="${e[1]}" stroke="${R}" stroke-width="1.5"/><text x="${e[0] - 10}" y="${e[1] + 4}" text-anchor="end" fill="${R}" font-size="12" stroke="#12151a" stroke-width="3" paint-order="stroke">${String(kt[0]).replace(/[<&>]/g, '')}</text>`; } }
+  s.innerHTML = h;
 }
 function o3Ciz(mvp) {                              // 3B'nin üstündeki ölçü çizgisi
   const s = $('o3'); if (!olcu3.p.length && !dAyar && !olcu3.aday) { if (s.firstChild) s.textContent = ''; return; }
@@ -926,6 +956,7 @@ document.querySelectorAll('#arac button').forEach(b => b.onclick = () => { const
   if (a === 'yakala') { yakalaMenu(b, [['kose', 'Köşe'], ['orta3', 'Kenar ortası'], ['yuzey', 'Yüzey noktası (yaklaşık)']]); return; }
   if (a === 'kenar') { arac.kenar = !arac.kenar && kenarKur(); }
   else if (a === 'durum') { arac.durum = !arac.durum; durumYaz(); }
+  else if (a === 'aks') { arac.aks = !arac.aks; try { localStorage.setItem('bdet-aks', arac.aks ? '1' : '0'); } catch (e) { } }
   else if (a === 'civata' || a === 'beton') { arac[a] = !arac[a]; M.turGizli[a === 'civata' ? 3 : 4] = arac[a] ? 0 : 1; durumYaz(); }
   else { const y = !arac[a]; arac.olcu = arac.merkez = arac.detay = false; arac[a] = y; if (a === 'olcu') { olcu3.p = []; olcu3.aday = null; } if (y) sec(-1); }
   aracYaz(); kirli = true; });
