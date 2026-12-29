@@ -107,8 +107,9 @@
 </div>
 <div id="dBar">
   <b id="dAd">Detay</b>
-  <button data-d="A">A</button><button data-d="B">B</button><button data-d="P">Plan</button><button data-d="izo">İzo</button>
-  <button data-d="-" title="Kutuyu küçült">Kutu −</button><button data-d="+" title="Kutuyu büyüt">Kutu +</button><button data-d="x" class="ana">Detayı kapat</button>
+  <button data-d="A" class="dG">A</button><button data-d="B" class="dG">B</button><button data-d="P" class="dG">Plan</button><button data-d="izo" class="dG">İzo</button>
+  <button data-d="ayar" class="dG" title="Kutuyu modelde gösterip yeniden ayarla">Kutuyu ayarla</button><button data-d="x" class="dG ana">Detayı kapat</button>
+  <button data-d="vazgec" class="dA">Vazgeç</button><button data-d="onay" class="dA ana">Onayla</button>
 </div>
 <div id="menu"></div>
 <div id="ipucu">Tek parmak: döndür · İki parmak: yaklaştır / kaydır · Dokun: seç</div>
@@ -412,7 +413,7 @@ function matrisler() {
   const R = M ? M.yaricap : 1000, yakin = Math.max(d - R * 2.2, d * 0.02, 1), uzak = d + R * 2.2;
   const f = 1 / Math.tan(FOV / 2), en = tuval.width / tuval.height;
   let pr;
-  if (dKutu) { const hh = d * Math.tan(FOV / 2), y0 = d - R * 2.5, y1 = d + R * 2.5;     // detayda paralel bakış (ölçüler bozulmasın)
+  if (kirp()) { const hh = d * Math.tan(FOV / 2), y0 = d - R * 2.5, y1 = d + R * 2.5;     // detayda paralel bakış (ölçüler bozulmasın)
     pr = new Float32Array([1 / (hh * en), 0, 0, 0, 0, 1 / hh, 0, 0, 0, 0, -2 / (y1 - y0), 0, 0, 0, -(y1 + y0) / (y1 - y0), 1]); }
   else pr = new Float32Array([f / en, 0, 0, 0, 0, f, 0, 0, 0, 0, (uzak + yakin) / (yakin - uzak), -1, 0, 0, 2 * uzak * yakin / (yakin - uzak), 0]);
   return { mv, mvp: matCarp(pr, mv), goz: g };
@@ -457,7 +458,7 @@ function ciz(secim) {
   gl.uniformMatrix4fv(U.uMVP, false, mvp); gl.uniformMatrix4fv(U.uMV, false, mv);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, M.doku);
   gl.uniform1i(U.uDurum, 0); gl.uniform1i(U.uGen, M.gen); gl.uniform1i(U.uSec, secim ? 1 : 0);
-  gl.uniform1i(U.uKutu, dKutu ? 1 : 0); gl.uniform1i(U.uKenar, 0); if (dKutu) gl.uniformMatrix4fv(U.uKutuM, false, kutuMatris(dKutu));
+  gl.uniform1i(U.uKutu, kirp() ? 1 : 0); gl.uniform1i(U.uKenar, 0); if (dKutu) gl.uniformMatrix4fv(U.uKutuM, false, kutuMatris(dKutu));
   gl.bindVertexArray(M.vao);
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
   gl.drawElements(gl.TRIANGLES, M.ni, gl.UNSIGNED_INT, 0);
@@ -468,6 +469,8 @@ function ciz(secim) {
 // ---------------------------------------------------------------------------------------------- 3B araçları (0.62.0)
 // Adlar masaüstündeki 3B ekranıyla aynıdır: Kenarlar, Cıvatalar, Betonarme, Ölçü, Döndürme merkezi, Detay noktası seç.
 const arac = { kenar: false, civata: true, beton: true, olcu: false, merkez: false, detay: false };
+let dAyar = false;                                 // kutu ayarlanıyor: model bütün görünür, kutu tel olarak çizilir, yüz noktalarından sürüklenir
+const kirp = () => !!dKutu && !dAyar;
 let dKutu = null;                                  // açık detay kutusu { ad, c [x,y,z], u [x,y] (yatay yön), y [yarı ölçüler: u, u'ya dik, düşey] }
 const olcu3 = { p: [] };                           // 3B ölçü noktaları [x, y, z, yakalandı mı]
 function aracYaz() {
@@ -476,7 +479,9 @@ function aracYaz() {
     if (a === 'civata') b.style.display = M && M.P.some(p => p[8] === 3) ? '' : 'none';
     if (a === 'beton') b.style.display = M && M.P.some(p => p[8] === 4) ? '' : 'none';
     if (a === 'detaylar') b.style.display = M && M.detaylar.length ? '' : 'none'; });
-  $('dBar').style.display = dKutu ? 'flex' : 'none'; if (dKutu) $('dAd').textContent = dKutu.ad + ' — detay (kutunun dışı gizli) · A / B görünüşü, Plan';
+  $('dBar').style.display = dKutu ? 'flex' : 'none';
+  if (dKutu) $('dAd').textContent = dAyar ? dKutu.ad + ' — kutuyu yüzlerindeki noktalardan sürükleyip ayarlayın, sonra onaylayın' : dKutu.ad + ' — detay (kutunun dışı gizli) · A / B görünüşü, Plan';
+  document.querySelectorAll('#dBar .dG').forEach(b => b.style.display = dAyar ? 'none' : ''); document.querySelectorAll('#dBar .dA').forEach(b => b.style.display = dAyar ? '' : 'none');
   $('ipucu').style.display = ''; $('ipucu').style.bottom = dKutu ? ($('dBar').offsetHeight + 6) + 'px' : ''; ipucuYaz();
 }
 function ipucuYaz(s) {
@@ -515,8 +520,30 @@ function kutuMatris(k) {                           // dünya → kutu (içerisi 
   const [ux, uy] = k.u, [a, b, c] = k.y, [cx, cy, cz] = k.c;
   return new Float32Array([ux / a, -uy / b, 0, 0, uy / a, ux / b, 0, 0, 0, 0, 1 / c, 0, -(ux * cx + uy * cy) / a, -(-uy * cx + ux * cy) / b, -cz / c, 1]);
 }
-function detayAc(k) {
-  dKutu = { ad: k.ad || 'Detay', c: k.c.slice(), u: k.u.slice(), y: k.y.slice() }; sec(-1); $('liste').style.display = ''; aracYaz(); detayBak('izo');
+function detayAc(k, ayar) {
+  dKutu = { ad: k.ad || 'Detay', c: k.c.slice(), u: k.u.slice(), y: k.y.slice() }; dAyar = !!ayar; sec(-1); $('liste').style.display = ''; aracYaz();
+  if (ayar) detayAyarBak(); else detayBak('izo');
+}
+function detayAyarBak() {                          // kutu ekranın ortasına, çevresiyle birlikte görünecek uzaklıkta
+  kam.hedef = dKutu.c.slice(); kam.uzak = Math.hypot(...dKutu.y) / Math.tan(FOV / 2) * 2.4; kirli = true;
+}
+function kutuEksen(k) { return [[k.u[0], k.u[1], 0], [-k.u[1], k.u[0], 0], [0, 0, 1]]; }
+function kutuYuzler(k) {                           // altı yüzün merkezi: [eksen no, yön (+1 / −1), nokta]
+  const E = kutuEksen(k), out = [];
+  for (let a = 0; a < 3; a++) for (const s of [1, -1]) out.push([a, s, [0, 1, 2].map(i => k.c[i] + E[a][i] * s * k.y[a])]);
+  return out;
+}
+function kutuTut(x, y) {                           // dokunulan yere en yakın yüz noktası (28 piksel içinde), yoksa −1
+  const { mvp } = matrisler(); let en = 28, bul = -1;
+  kutuYuzler(dKutu).forEach((f, i) => { const e = ekrana(mvp, f[2]); if (!e) return; const d = Math.hypot(e[0] - x, e[1] - y); if (d < en) { en = d; bul = i; } });
+  return bul;
+}
+function kutuSurukle(no, dx, dy) {                 // yüz, normali boyunca parmağı izler; karşı yüz yerinde kalır
+  const { mvp } = matrisler(), f = kutuYuzler(dKutu)[no], E = kutuEksen(dKutu)[f[0]];
+  const p0 = ekrana(mvp, f[2]), p1 = ekrana(mvp, [0, 1, 2].map(i => f[2][i] + E[i] * f[1] * 100)); if (!p0 || !p1) return;
+  const sx = p1[0] - p0[0], sy = p1[1] - p0[1], l2 = sx * sx + sy * sy; if (l2 < 1e-3) return;          // yüze dik bakılıyorsa oynatılamaz
+  let d = (dx * sx + dy * sy) / l2 * 100; const yeni = Math.max(50, Math.min(10000, dKutu.y[f[0]] + d / 2)); d = (yeni - dKutu.y[f[0]]) * 2;
+  dKutu.y[f[0]] = yeni; for (let i = 0; i < 3; i++) dKutu.c[i] += E[i] * f[1] * d / 2; kirli = true;
 }
 function detayBak(ad) {
   if (!dKutu) return; const [ux, uy] = dKutu.u;
@@ -527,16 +554,16 @@ function detayBak(ad) {
   kam.hedef = dKutu.c.slice(); const r = Math.hypot(...dKutu.y), en = tuval.width / Math.max(1, tuval.height);
   kam.uzak = r / Math.tan(FOV / 2) / Math.min(1, en) * 1.05; kirli = true;
 }
-function detayKapat() { dKutu = null; aracYaz(); sigdir(); }
+function detayKapat(yerinde) { dKutu = null; dAyar = false; aracYaz(); if (yerinde) kirli = true; else sigdir(); }
 function isin(x, y) {                              // ekran noktasından (tuvale göre CSS pikseli) geçen ışın
   const { geri, sag, ust } = eksenler(), h = kam.hedef, d = kam.uzak, t = Math.tan(FOV / 2), en = tuval.clientWidth / tuval.clientHeight;
   const nx = 2 * x / tuval.clientWidth - 1, ny = 1 - 2 * y / tuval.clientHeight, g = [h[0] + geri[0] * d, h[1] + geri[1] * d, h[2] + geri[2] * d];
-  if (dKutu) { const hh = d * t; return { o: [0, 1, 2].map(a => g[a] + sag[a] * nx * hh * en + ust[a] * ny * hh), d: geri.map(v => -v) }; }
+  if (kirp()) { const hh = d * t; return { o: [0, 1, 2].map(a => g[a] + sag[a] * nx * hh * en + ust[a] * ny * hh), d: geri.map(v => -v) }; }
   const v = [0, 1, 2].map(a => -geri[a] + sag[a] * nx * t * en + ust[a] * ny * t), l = Math.hypot(...v);
   return { o: g, d: v.map(a => a / l) };
 }
 function vurus(i, r) {                             // ışının i gövdesine ilk değdiği nokta (yoksa null)
-  const { pos, ind } = M, p = M.P[i], o = r.o, d = r.d; let en = Infinity; const K = dKutu ? kutuMatris(dKutu) : null;
+  const { pos, ind } = M, p = M.P[i], o = r.o, d = r.d; let en = Infinity; const K = kirp() ? kutuMatris(dKutu) : null;
   for (let k = p[11]; k < p[11] + p[12]; k += 3) {
     const a = ind[k] * 3, b = ind[k + 1] * 3, c = ind[k + 2] * 3;
     const e1 = [pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]], e2 = [pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]];
@@ -569,8 +596,16 @@ function olcu3Yazi() {
   return `${sayi(Math.hypot(dx, dy, dz), 1)} mm  (ΔX ${sayi(dx, 1)} · ΔY ${sayi(dy, 1)} · ΔZ ${sayi(dz, 1)})` + (P[0][3] && P[1][3] ? '' : ' · yaklaşık');
 }
 function o3Ciz(mvp) {                              // 3B'nin üstündeki ölçü çizgisi
-  const s = $('o3'); if (!olcu3.p.length) { if (s.firstChild) s.textContent = ''; return; }
-  const E = olcu3.p.map(p => ekrana(mvp, p)); let h = '';
+  const s = $('o3'); if (!olcu3.p.length && !dAyar) { if (s.firstChild) s.textContent = ''; return; }
+  let h = '';
+  if (dAyar && dKutu) {                            // ayarlanan kutu: 12 kenar + altı yüz noktası
+    const E3 = kutuEksen(dKutu), K = [];
+    for (let n = 0; n < 8; n++) K.push(ekrana(mvp, [0, 1, 2].map(i => dKutu.c[i] + E3[0][i] * (n & 1 ? 1 : -1) * dKutu.y[0] + E3[1][i] * (n & 2 ? 1 : -1) * dKutu.y[1] + E3[2][i] * (n & 4 ? 1 : -1) * dKutu.y[2])));
+    for (let a = 0; a < 8; a++) for (const bit of [1, 2, 4]) { const b = a | bit; if (b !== a && K[a] && K[b]) h += `<line x1="${K[a][0]}" y1="${K[a][1]}" x2="${K[b][0]}" y2="${K[b][1]}" stroke="#f5a623" stroke-width="2"/>`; }
+    for (const f of kutuYuzler(dKutu)) { const e = ekrana(mvp, f[2]); if (e) h += `<circle cx="${e[0]}" cy="${e[1]}" r="10" fill="#f5a623" stroke="#12151a" stroke-width="2"/>`; }
+    $('dAd').textContent = `${dKutu.ad} — kutu ${sayi(dKutu.y[0] * 2, 0)} × ${sayi(dKutu.y[1] * 2, 0)} × ${sayi(dKutu.y[2] * 2, 0)} mm · yüzlerindeki noktalardan sürükleyin, sonra onaylayın`;
+  }
+  const E = olcu3.p.map(p => ekrana(mvp, p));
   if (E.length === 2 && E[0] && E[1]) { h += `<line x1="${E[0][0]}" y1="${E[0][1]}" x2="${E[1][0]}" y2="${E[1][1]}" stroke="#ffd21f" stroke-width="2"/>`;
     const mx = (E[0][0] + E[1][0]) / 2, my = (E[0][1] + E[1][1]) / 2, y = sayi(Math.hypot(olcu3.p[1][0] - olcu3.p[0][0], olcu3.p[1][1] - olcu3.p[0][1], olcu3.p[1][2] - olcu3.p[0][2]), 1);
     h += `<text x="${mx}" y="${my - 8}" fill="#ffd21f" font-size="15" font-weight="600" text-anchor="middle" stroke="#12151a" stroke-width="4" paint-order="stroke">${y}</text>`; }
@@ -579,6 +614,7 @@ function o3Ciz(mvp) {                              // 3B'nin üstündeki ölçü
   s.innerHTML = h;
 }
 function dokunuldu(x, y) {                         // 3B'de tek dokunuş: açık araca göre davranır
+  if (dAyar) return;
   const i = noktadaki(x, y), nokta = i >= 0 ? vurus(i, isin(x, y)) : null;
   if (arac.merkez) { if (nokta) { kam.hedef = nokta; arac.merkez = false; aracYaz(); kirli = true; } return; }
   if (arac.olcu) { if (i < 0) return; const p = koseYakala(i, x, y, nokta); if (!p) return;
@@ -588,7 +624,7 @@ function dokunuldu(x, y) {                         // 3B'de tek dokunuş: açık
 }
 function detayNoktadan(i, nokta) {                 // dokunulan noktada 800 mm'lik kutu; yön gövdenin yataydaki uzun doğrultusu
   const k = M.kutu, dx = k[i * 6 + 3] - k[i * 6], dy = k[i * 6 + 4] - k[i * 6 + 1];
-  detayAc({ ad: M.P[i][0] || 'Detay', c: nokta, u: dx >= dy ? [1, 0] : [0, 1], y: [400, 400, 400] });
+  detayAc({ ad: M.P[i][0] || 'Detay', c: nokta, u: dx >= dy ? [1, 0] : [0, 1], y: [400, 400, 400] }, true);
 }
 function menuAc(dugme, secenekler) {               // küçük açılır menü: [[yazı, işlev], …]
   const m = $('menu'); m.textContent = '';
@@ -792,7 +828,8 @@ document.querySelectorAll('#arac button').forEach(b => b.onclick = () => { const
   else { const y = !arac[a]; arac.olcu = arac.merkez = arac.detay = false; arac[a] = y; if (a === 'olcu') olcu3.p = []; if (y) sec(-1); }
   aracYaz(); kirli = true; });
 document.querySelectorAll('#dBar button').forEach(b => b.onclick = () => { const d = b.dataset.d;
-  if (d === 'x') detayKapat(); else if (d === '+' || d === '-') { dKutu.y = dKutu.y.map(v => Math.max(100, Math.min(5000, v * (d === '+' ? 1.25 : 0.8)))); kirli = true; } else detayBak(d); });
+  if (d === 'x') detayKapat(); else if (d === 'vazgec') detayKapat(true); else if (d === 'onay') { dAyar = false; aracYaz(); detayBak('izo'); }
+  else if (d === 'ayar') { dAyar = true; aracYaz(); detayAyarBak(); } else detayBak(d); });
 $('bOdak').onclick = () => { if (secili >= 0) kutuyaGit(kutuBul(i => i === secili)); };
 $('bCatim').onclick = () => { if (secili >= 0) { const p = M.P[secili]; yalniz(q => q[1] === p[1] && q[2] === p[2]); } };
 document.querySelectorAll('#bakis button').forEach(b => b.onclick = () => bakis(b.dataset.b));
@@ -807,7 +844,8 @@ function kaydir(dx, dy) {
 }
 tuval.addEventListener('pointerdown', e => {
   tuval.setPointerCapture(e.pointerId); isaret.set(e.pointerId, [e.clientX, e.clientY]);
-  if (isaret.size === 1) basla = { x: e.clientX, y: e.clientY, t: performance.now(), oynadi: false, dugme: e.button, ust: e.shiftKey };
+  if (isaret.size === 1) { basla = { x: e.clientX, y: e.clientY, t: performance.now(), oynadi: false, dugme: e.button, ust: e.shiftKey, tut: -1 };
+    if (dAyar && dKutu) { const r = tuval.getBoundingClientRect(); basla.tut = kutuTut(e.clientX - r.left, e.clientY - r.top); } }
   else { basla = null; cift = null; }
 });
 tuval.addEventListener('pointermove', e => {
@@ -815,6 +853,7 @@ tuval.addEventListener('pointermove', e => {
   const once = isaret.get(e.pointerId), dx = e.clientX - once[0], dy = e.clientY - once[1];
   isaret.set(e.pointerId, [e.clientX, e.clientY]);
   if (isaret.size === 1) {
+    if (basla && basla.tut >= 0) { basla.oynadi = true; kutuSurukle(basla.tut, dx, dy); return; }
     if (basla && Math.hypot(e.clientX - basla.x, e.clientY - basla.y) > 8) basla.oynadi = true;
     if (basla && !basla.oynadi) return;
     if (basla && (basla.dugme === 2 || basla.dugme === 1 || basla.ust)) kaydir(dx, dy);
@@ -1051,6 +1090,7 @@ window.olc = function (n = 20) {
   kirli = true; return (performance.now() - t) / n;
 };
 window.bdet = { get model() { return M; }, get cizimler() { return C; }, sec, noktadaki, kam, sisir, ac, cizimAc, cizimKapat, cizimCiz, cg,
+  kutuTut, kutuSurukle, kutuYuzler, get dAyar() { return dAyar; },
   arac, olcu3, olcu3Yazi, detayAc, detayBak, detayKapat, dokunuldu, benzerSec, kenarKur, duzen, vurus, isin, cokSec, get dKutu() { return dKutu; }, get genis() { return genis; },
   grupKur, listeKur, listeCsv, olcum, olcuDokun, olcuSonuc, olcuYakala, cizimPdf, sonListe, sonYaz, paylas, get kip() { return listeKip; } };
 
